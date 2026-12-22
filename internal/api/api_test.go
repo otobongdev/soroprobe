@@ -913,6 +913,54 @@ func TestReadinessCachesFailuresToo(t *testing.T) {
 	assert.Equal(t, 1, fake.HealthRequests)
 }
 
+// TestReadinessCollapsesConcurrentProbesWhenTheCacheExpires proves the fix
+// for the thundering-herd bug: the readiness mutex was released during the
+// RPC call, so every request that arrived while the cache was expired made
+// its own getHealth call. Several concurrent probes during an expiry window
+// must now share one.
+func TestReadinessCollapsesConcurrentProbesWhenTheCacheExpires(t *testing.T) {
+	t.Parallel()
+
+	const concurrency = 8
+
+	fake := stellartest.NewFake(t)
+	arrived := make(chan struct{}, concurrency)
+	release := make(chan struct{})
+	fake.HealthHook = func() {
+		arrived <- struct{}{}
+		<-release
+	}
+	h := newReadinessServer(t, fake, "Test SDF Network ; September 2015", time.Millisecond)
+	time.Sleep(5 * time.Millisecond) // let the cache go stale before the probes land.
+
+	codes := make(chan int, concurrency)
+	for i := 0; i < concurrency; i++ {
+		go func() {
+			codes <- do(t, h, http.MethodGet, "/readyz", "", nil).Code
+		}()
+	}
+
+	// Exactly one request reaches the fake; the rest wait on the same
+	// in-flight call rather than starting their own.
+	select {
+	case <-arrived:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no request reached the fake")
+	}
+	select {
+	case <-arrived:
+		t.Fatal("a second request reached the fake while the first was still in flight")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(release)
+	for i := 0; i < concurrency; i++ {
+		assert.Equal(t, http.StatusOK, <-codes)
+	}
+
+	assert.Equal(t, 1, fake.HealthRequests, "concurrent probes during a cache expiry must collapse into one RPC call")
+}
+
 func TestLivenessStillIgnoresReadiness(t *testing.T) {
 	t.Parallel()
 

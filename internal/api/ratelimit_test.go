@@ -48,7 +48,7 @@ func TestTakeTokensOversizedBatchGoesIntoDebtInsteadOfRaisingCapacity(t *testing
 }
 
 // TestTakeTokensNormalBatchesAreUnaffected is a regression guard: the fix for
-// oversized batches must not change behaviour for a request that fits within
+// oversized batches must not change behavior for a request that fits within
 // the configured burst.
 func TestTakeTokensNormalBatchesAreUnaffected(t *testing.T) {
 	s := New(Options{RateLimitPerMinute: 6_000, RateLimitBurst: 5})

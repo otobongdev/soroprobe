@@ -46,11 +46,19 @@ func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.prober.Ready(r.Context(), s.networkPassphrase)
+	// singleflight.Do collapses every request that arrives while the cache is
+	// stale into the one RPC call already in flight, instead of each making
+	// its own: a cache expiry under load must not multiply RPC traffic.
+	errVal, _, _ := s.readySingleflight.Do("ready", func() (any, error) {
+		err := s.prober.Ready(r.Context(), s.networkPassphrase)
 
-	s.readyMu.Lock()
-	s.readyErr, s.readyAt, s.readySet = err, time.Now(), true
-	s.readyMu.Unlock()
+		s.readyMu.Lock()
+		s.readyErr, s.readyAt, s.readySet = err, time.Now(), true
+		s.readyMu.Unlock()
+
+		return err, nil
+	})
+	err, _ := errVal.(error)
 
 	s.writeReadiness(w, err)
 }

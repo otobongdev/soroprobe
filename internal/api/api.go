@@ -25,6 +25,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/soroworks/soroprobe/internal/config"
 	"github.com/soroworks/soroprobe/internal/probe"
@@ -60,6 +61,10 @@ type Server struct {
 	readyAt  time.Time
 	readyErr error
 	readySet bool
+	// readySingleflight collapses concurrent readiness probes that arrive
+	// while the cached result is stale into one RPC call, so a cache expiry
+	// does not turn every request in flight into its own RPC round trip.
+	readySingleflight singleflight.Group
 }
 
 // Options configures a Server.
