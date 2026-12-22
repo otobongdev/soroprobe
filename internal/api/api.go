@@ -393,8 +393,20 @@ func (s *Server) takeTokens(client string, cost float64, now time.Time) int {
 	bucket.tokens = math.Min(bucket.capacity, bucket.tokens+now.Sub(bucket.updatedAt).Seconds()*s.ratePerSecond)
 	bucket.updatedAt = now
 	bucket.seenAt = now
+
+	// A batch already in debt from an earlier oversized request must wait for
+	// that debt to refill before anything else is served, oversized or not.
+	if bucket.tokens < 0 {
+		return int(math.Ceil((cost - bucket.tokens) / s.ratePerSecond))
+	}
+	// A single request can legitimately cost more than the configured burst
+	// (a large checks batch). Let it through on its own, going into debt,
+	// rather than raising capacity: that would permanently relax this
+	// client's burst limit for every later request, which is the bug this
+	// guards against.
 	if cost > bucket.capacity {
-		bucket.capacity = cost
+		bucket.tokens -= cost
+		return 0
 	}
 	if bucket.tokens < cost {
 		return int(math.Ceil((cost - bucket.tokens) / s.ratePerSecond))

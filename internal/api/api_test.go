@@ -129,17 +129,27 @@ func TestRateLimitWeightsBatchesAndResets(t *testing.T) {
 	first := do(t, h, http.MethodGet, "/v1/unknown", "", nil)
 	assert.Equal(t, http.StatusNotFound, first.Code)
 
-	limited := do(t, h, http.MethodPost, "/v1/checks", `{"checks":[{},{}]}`, nil)
+	// The two-check batch costs more than the burst of 1 and can never be
+	// served by waiting (tokens never climb past capacity), so it is let
+	// through on its own merits rather than rejected: it reaches validation
+	// and fails there instead of being rate-limited.
+	oversized := do(t, h, http.MethodPost, "/v1/checks", `{"checks":[{},{}]}`, nil)
+	assert.Equal(t, http.StatusBadRequest, oversized.Code)
+
+	// That oversized batch must not have raised the client's burst: an
+	// ordinary request right behind it, while the batch's cost is still being
+	// paid down, is rejected.
+	limited := do(t, h, http.MethodGet, "/v1/unknown", "", nil)
 	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
-	assert.Equal(t, "1", limited.Header().Get("Retry-After"))
+	assert.NotEmpty(t, limited.Header().Get("Retry-After"))
 	assert.JSONEq(t, `{"error":"rate limit exceeded"}`, limited.Body.String())
 
 	health := do(t, h, http.MethodGet, "/healthz", "", nil)
 	assert.Equal(t, http.StatusOK, health.Code)
 
 	time.Sleep(30 * time.Millisecond)
-	reset := do(t, h, http.MethodPost, "/v1/checks", `{"checks":[{},{}]}`, nil)
-	assert.Equal(t, http.StatusBadRequest, reset.Code)
+	reset := do(t, h, http.MethodGet, "/v1/unknown", "", nil)
+	assert.Equal(t, http.StatusNotFound, reset.Code)
 }
 
 func TestListenAndServeTLS(t *testing.T) {
